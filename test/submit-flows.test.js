@@ -74,6 +74,8 @@ function env(mock, fakes, extra) {
     CR_SUBMIT_ENDPOINT: mock.url,
     CR_REGISTRY: `${fakes.url}/registry`,
     CR_REGISTRY_POLL_MS: '100',
+    CR_REGISTRY_SETTLE: '0',
+    CR_SUBMIT_RETRY_MS: '100',
     ACTIONS_ID_TOKEN_REQUEST_URL: `${fakes.url}/oidc?api-version=2.0`,
     ACTIONS_ID_TOKEN_REQUEST_TOKEN: REQUEST_TOKEN,
     ...github,
@@ -221,6 +223,95 @@ test('flow published: no provenance within registry-wait warns and still submits
   assert.equal(run.code, 0, run.stderr);
   assert.match(run.stderr, /::warning::npm shows no provenance for .*@1\.0\.8/);
   assert.equal(mock.submits().at(-1).status, 201);
+});
+
+test('flow published: waits until npm\'s cached copies expire, counted from the publish time', async (t) => {
+  const art = artifact('1.0.11');
+  const { mock, fakes } = withServers(t, { versions: { [`${NAME}@1.0.11`]: { integrity: art.integrity, publishedAgoMs: 1000 } } });
+
+  const started = Date.now();
+  const run = runAction(
+    env(mock, fakes, {
+      CR_FLOW: 'published', CR_ARTIFACT: art.file, CR_NAME: NAME, CR_VERSION: '1.0.11',
+      CR_REGISTRY_SETTLE: '3', CR_REGISTRY_SETTLE_MIN_MS: '200',
+    }),
+    art.dir
+  );
+  const elapsed = Date.now() - started;
+  assert.equal(run.code, 0, run.stderr);
+  assert.ok(elapsed >= 1800, `submitted ${elapsed}ms after start; publish time + 3s is about 2s away`);
+  assert.ok(elapsed < 3000, `waited ${elapsed}ms, the full settle again rather than from the publish time`);
+  assert.match(run.stderr, /Waiting 2s for npm's cached copies/);
+  assert.equal(mock.submits().length, 1);
+});
+
+test('flow published: waits at least the minimum even when the publish time is long past', async (t) => {
+  const art = artifact('1.0.12');
+  const { mock, fakes } = withServers(t, { versions: { [`${NAME}@1.0.12`]: { integrity: art.integrity, publishedAgoMs: 3_600_000 } } });
+
+  const started = Date.now();
+  const run = runAction(
+    env(mock, fakes, {
+      CR_FLOW: 'published', CR_ARTIFACT: art.file, CR_NAME: NAME, CR_VERSION: '1.0.12',
+      CR_REGISTRY_SETTLE: '3', CR_REGISTRY_SETTLE_MIN_MS: '700',
+    }),
+    art.dir
+  );
+  assert.equal(run.code, 0, run.stderr);
+  assert.ok(Date.now() - started >= 700);
+  assert.equal(mock.submits().length, 1);
+});
+
+test('flow published: no settle wait when npm shows no provenance', async (t) => {
+  const art = artifact('1.0.13');
+  const { mock, fakes } = withServers(t, { versions: { [`${NAME}@1.0.13`]: { integrity: art.integrity, provenance: false, publishedAgoMs: 0 } } });
+
+  const run = runAction(
+    env(mock, fakes, { CR_FLOW: 'published', CR_ARTIFACT: art.file, CR_NAME: NAME, CR_VERSION: '1.0.13', CR_REGISTRY_WAIT: '1', CR_REGISTRY_SETTLE: '30' }),
+    art.dir
+  );
+  assert.equal(run.code, 0, run.stderr);
+  assert.doesNotMatch(run.stderr, /cached copies/);
+  assert.equal(fakes.seen().filter((r) => r.path === `/registry/${NAME.replace('/', '%2f')}`).length, 0);
+});
+
+test('flow published: a stale npm read at the gate is submitted again with the same body and key', async (t) => {
+  const art = artifact('1.0.14');
+  const { mock, fakes } = withServers(t, { versions: { [`${NAME}@1.0.14`]: { integrity: art.integrity } } }, { refuseSubmits: 2 });
+
+  const run = runAction(env(mock, fakes, { CR_FLOW: 'published', CR_ARTIFACT: art.file, CR_NAME: NAME, CR_VERSION: '1.0.14' }), art.dir);
+  assert.equal(run.code, 0, run.stderr);
+
+  const submits = mock.submits();
+  assert.deepEqual(submits.map((s) => s.status), [422, 422, 201]);
+  assert.equal(new Set(submits.map((s) => s.body)).size, 1, 'the same body each time');
+  assert.equal(new Set(submits.map((s) => s.headers['idempotency-key'])).size, 1, 'the same key each time');
+  assert.equal(mock.uploads().length, 1, 'the artifact is uploaded once');
+  assert.equal(fakes.seen().filter((r) => r.path === '/oidc').length, 3, 'a fresh identity token per attempt');
+  assert.match(run.stderr, /submitting again/);
+});
+
+test('flow published: a stale npm read that outlasts registry-wait is refused, exit 3', async (t) => {
+  const art = artifact('1.0.15');
+  const { mock, fakes } = withServers(t, { versions: { [`${NAME}@1.0.15`]: { integrity: art.integrity } } }, { refuseSubmits: 1000 });
+
+  const run = runAction(
+    env(mock, fakes, { CR_FLOW: 'published', CR_ARTIFACT: art.file, CR_NAME: NAME, CR_VERSION: '1.0.15', CR_REGISTRY_WAIT: '1', CR_SUBMIT_RETRY_MS: '300' }),
+    art.dir
+  );
+  assert.equal(run.code, 3);
+  assert.match(run.stderr, /registry_evidence_unavailable/);
+  const n = mock.submits().length;
+  assert.ok(n >= 2 && n <= 5, `${n} submits within a 1s window at 300ms`);
+});
+
+test('flow published: other refusals are not retried', async (t) => {
+  const art = artifact('1.0.16');
+  const { mock, fakes } = withServers(t, { versions: { [`${NAME}@1.0.16`]: { integrity: art.integrity } } }, { refuseSubmits: 1000, refuseId: 'provenance_invalid' });
+  const run = runAction(env(mock, fakes, { CR_FLOW: 'published', CR_ARTIFACT: art.file, CR_NAME: NAME, CR_VERSION: '1.0.16' }), art.dir);
+  assert.equal(run.code, 3);
+  assert.match(run.stderr, /provenance_invalid/);
+  assert.equal(mock.submits().length, 1);
 });
 
 test('flow staged: uploads the tarball and its provenance bundle, and names the bundle by hash', async (t) => {

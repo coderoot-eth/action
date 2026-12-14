@@ -136,7 +136,7 @@ function gate(t, mode) {
   t.after(() => { fakes.stop(); fs.rmSync(fakeDir, { recursive: true, force: true }); });
   return { run: () => runAction({ CR_MODE: 'submit', CR_FLOW: 'published', CR_ARTIFACT: artifact,
     CR_NAME: 'retry-fixture', CR_VERSION: '1.0.0',
-    CR_REGISTRY: `${fakes.url}/registry`, CR_REGISTRY_POLL_MS: '100',
+    CR_REGISTRY: `${fakes.url}/registry`, CR_REGISTRY_POLL_MS: '100', CR_REGISTRY_SETTLE: '0',
     ACTIONS_ID_TOKEN_REQUEST_URL: `${fakes.url}/oidc?api-version=2.0`, ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'rt',
     CR_REPO: 'https://github.com/test/retry', CR_COMMIT: '1'.repeat(40), CR_SUBMIT_ENDPOINT: server.url }),
     seen: () => fs.readFileSync(log, 'utf8').trim().split('\n').map(JSON.parse) };

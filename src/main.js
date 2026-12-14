@@ -660,6 +660,27 @@ async function registryProvenance(name, version, { registry, pollMs, deadline })
   return false;
 }
 
+/**
+ * Waits until npm's CDN no longer serves a copy cached before the release: the
+ * gate reads npm itself on submit, and a cached miss or package document makes
+ * it refuse. npm keeps a miss for up to 60 s and the package document for up to
+ * 300 s, so the wait runs to `registry-settle` seconds after the publish time,
+ * and never less than 75 s once the provenance is visible.
+ */
+async function registrySettle(name, version, { registry }) {
+  const settleMs = Number(input('REGISTRY_SETTLE', '330')) * 1000;
+  if (!(settleMs > 0)) return;
+  const minimumMs = Math.min(settleMs, Number(input('REGISTRY_SETTLE_MIN_MS', '75000')));
+  let published = NaN;
+  try {
+    const res = await request(`${registry}/${name.replace('/', '%2f')}`, { headers: { Accept: 'application/json' } });
+    if (res.status === 200) published = Date.parse(res.body?.time?.[version] || '');
+  } catch {}
+  const waitMs = Math.max(minimumMs, Number.isFinite(published) ? published + settleMs - Date.now() : settleMs);
+  console.error(`Waiting ${Math.ceil(waitMs / 1000)}s for npm's cached copies of ${name}@${version} to expire.`);
+  await sleep(waitMs);
+}
+
 function hexToIntegrity(hash) {
   return `sha512-${Buffer.from(hash.slice('sha512:'.length), 'hex').toString('base64')}`;
 }
@@ -806,7 +827,7 @@ async function modeSubmit() {
         EXIT.MISMATCH
       );
     }
-    await registryProvenance(name, version, settings);
+    if (await registryProvenance(name, version, settings)) await registrySettle(name, version, settings);
   }
 
   const endpoint = input('SUBMIT_ENDPOINT', 'https://secure.coderoot.app').replace(/\/+$/, '');
@@ -863,20 +884,35 @@ async function modeSubmit() {
   const payload = JSON.stringify(body, null, 2);
   const idempotencyKey = input('IDEMPOTENCY_KEY', idempotencyKeyFor(payload));
 
-  let submitted;
-  try {
-    submitted = await requestWithRetry(`${endpoint}/v1/submit`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-        'Idempotency-Key': idempotencyKey,
-        'Content-Length': Buffer.byteLength(payload),
-      },
-      body: payload,
-    }, { timeoutMs: Number(input('HTTP_TIMEOUT_MS', '30000')) });
-  } catch (error) {
-    fail(`Could not reach the gate to submit: ${error.message}`);
+  // The gate reads the version and its provenance from npm, which can still serve
+  // it a stale copy; that refusal stores nothing, so the same body and key are
+  // sent again until `registry-wait` runs out, with a fresh identity token each time.
+  const send = async (bearer) => {
+    try {
+      return await requestWithRetry(`${endpoint}/v1/submit`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${bearer}`,
+          'Content-Type': 'application/json',
+          'Idempotency-Key': idempotencyKey,
+          'Content-Length': Buffer.byteLength(payload),
+        },
+        body: payload,
+      }, { timeoutMs: Number(input('HTTP_TIMEOUT_MS', '30000')) });
+    } catch (error) {
+      fail(`Could not reach the gate to submit: ${error.message}`);
+    }
+  };
+  let submitted = await send(token);
+  if (flow === 'published') {
+    const { waitMs } = registrySettings();
+    const retryMs = Number(input('SUBMIT_RETRY_MS', '30000'));
+    const deadline = Date.now() + waitMs;
+    while (submitted.body?.error?.id === 'registry_evidence_unavailable' && Date.now() + retryMs <= deadline) {
+      console.error(`The gate could not read ${name}@${version} from npm yet; submitting again in ${Math.ceil(retryMs / 1000)}s.`);
+      await sleep(retryMs);
+      submitted = await send(await gateCredential(flow));
+    }
   }
 
   // 201 is a new submission, 200 an idempotent replay of one already made.

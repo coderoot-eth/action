@@ -129,7 +129,11 @@ submit:
   to `registry-wait` seconds for a new version to appear, and stops with exit 2 before contacting
   the gate if the artifact is not those bytes. Within the same wait it also waits for npm to serve
   the version's provenance, which can appear after the version does; without it, `submit` warns
-  and submits, and the gate decides.
+  and submits, and the gate decides. Once the provenance is visible, it waits until
+  `registry-settle` seconds after npm's publish time (at least 75 s), because the gate reads npm
+  itself and npm's CDN can serve it a copy cached before the release for up to 300 s. If the gate
+  still answers `registry_evidence_unavailable`, `submit` sends the same request again every 30 s
+  within `registry-wait`.
 - `flow: staged`: the version was staged with `npm stage publish` and is not installable yet. npm
   serves nothing about it before approval, so the proof is the provenance bundle npm attached:
   create it in an earlier step, stage with `npm stage publish --provenance-file <bundle>`, and pass
@@ -157,6 +161,7 @@ identity token names is the one npm's provenance names.
 | `provenance-bundle` | submit | — | flow `staged`: the Sigstore bundle npm attached, staged with `--provenance-file` |
 | `registry` | submit | `https://registry.npmjs.org` | flow `published`: where `dist.integrity` is read |
 | `registry-wait` | submit | `300` | flow `published`: seconds to wait for a new version and its provenance to appear |
+| `registry-settle` | submit | `330` | flow `published`: seconds after npm's publish time to wait before submitting; `0` turns the wait off |
 | `oidc-audience` | submit | `secure.coderoot.app` | audience of the identity token used to sign in |
 | `evidence` | submit | — | JSON array, passed through verbatim |
 | `signatures` | submit | — | JSON array of signature references |
