@@ -6,7 +6,7 @@ Check what you pull, submit what you ship.
 - uses: coderoot-eth/action@v1
   with:
     mode: verify
-    hash: sha256:634e3ed585d7c8857f00cb7556f79422614e8defd008f8bb34b6018c1faefa0f
+    hash: sha256:7302921534747c9e27fd3a13b8aa9fd79d9b5d25b2b2738e5e0e93cb69194a1a
 ```
 
 **This Action never publishes and never holds a registry token.** `check` and `verify` need

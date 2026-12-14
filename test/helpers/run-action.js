@@ -11,8 +11,8 @@ const CLIENT =
   process.env['CODEROOT_CLIENT'] ||
   path.join(ACTION, 'vendor', 'verify', 'build', 'bin', 'coderoot.js');
 
-const ATTESTED = 'sha256:634e3ed585d7c8857f00cb7556f79422614e8defd008f8bb34b6018c1faefa0f';
-const REVOKED = 'sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08';
+const ATTESTED = 'sha256:7302921534747c9e27fd3a13b8aa9fd79d9b5d25b2b2738e5e0e93cb69194a1a';
+const REVOKED = 'sha256:a5616637e6decfb84207618b22f1457612a4cc1f8a79004252207609b91d337b';
 const UNREACHABLE = 'http://127.0.0.1:1';
 
 function isolatedEnv() {
