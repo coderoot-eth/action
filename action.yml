@@ -59,9 +59,13 @@ inputs:
     required: false
     default: "https://registry.npmjs.org"
   registry-wait:
-    description: "submit, flow published: seconds to wait for a new version and its provenance to become visible on the registry."
+    description: "submit, flow published: seconds to wait for a new version and its provenance to become visible on the registry, and again for the gate to read them once submitted."
     required: false
     default: "300"
+  registry-settle:
+    description: "submit, flow published: seconds after npm's publish time to wait before submitting, so npm's CDN no longer serves the gate a copy cached before the release. 0 turns the wait off."
+    required: false
+    default: "330"
   oidc-audience:
     description: "submit: the audience of the GitHub identity token used to sign in to the gate."
     required: false
@@ -184,6 +188,7 @@ runs:
         CR_PROVENANCE_BUNDLE: ${{ inputs.provenance-bundle }}
         CR_REGISTRY: ${{ inputs.registry }}
         CR_REGISTRY_WAIT: ${{ inputs.registry-wait }}
+        CR_REGISTRY_SETTLE: ${{ inputs.registry-settle }}
         CR_OIDC_AUDIENCE: ${{ inputs.oidc-audience }}
         CR_FAIL_OPEN: ${{ inputs.fail-open }}
         CR_FAIL_ON: ${{ inputs.fail-on }}

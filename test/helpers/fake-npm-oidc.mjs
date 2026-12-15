@@ -4,9 +4,10 @@
 //   GET /oidc?...&audience=<aud>   GitHub's identity-token endpoint
 //   GET /registry/<name>/<version> npm's version document
 //   GET /registry/-/npm/v1/attestations/<name>@<version>  npm's attestations
+//   GET /registry/<name>           npm's package document, with each version's publish time
 // The config file is read per request, so a test can change it between runs:
 //   { requestToken, oidcStatus?,
-//     versions: { "<name>@<version>": { integrity, visibleAfterMs?, provenance? = true, provenanceAfterMs? } } }
+//     versions: { "<name>@<version>": { integrity, visibleAfterMs?, provenance? = true, provenanceAfterMs?, publishedAgoMs? } } }
 
 import fs from 'node:fs';
 import http from 'node:http';
@@ -52,6 +53,17 @@ const server = http.createServer((req, res) => {
         { predicateType: 'https://slsa.dev/provenance/v1' },
       ],
     });
+  }
+
+  const d = /^\/registry\/([^/]+)$/.exec(url.pathname);
+  if (d) {
+    const name = decodeURIComponent(d[1]);
+    const time = {};
+    for (const [key, entry] of Object.entries(config.versions || {})) {
+      if (key.slice(0, key.lastIndexOf('@')) !== name || entry.publishedAgoMs === undefined) continue;
+      time[key.slice(key.lastIndexOf('@') + 1)] = new Date(Date.now() - entry.publishedAgoMs).toISOString();
+    }
+    return Object.keys(time).length ? send(200, { name, time }) : send(404, { error: 'not found' });
   }
 
   const m = /^\/registry\/(.+)\/([^/]+)$/.exec(url.pathname);
